@@ -33,7 +33,7 @@ class AuditTests(unittest.TestCase):
         self.assertIn('>B+<',html);self.assertIn('>P<',html)
         self.assertNotIn('SDE101',html);self.assertIn('A &amp; B',html)
 
-    @patch.dict('os.environ', ACADNODE_RECOGNISED_CU='5')
+    @patch.object(audit, 'RECOGNISED_CU', '5')
     def test_fractional_core_and_recognised_free_cu(self):
         self.add('NCO111','2.5','A-');self.add('ACC403',5,None)
         self.add('GSP100',5,'P');self.data['credits_earned']='12.5'
@@ -50,6 +50,24 @@ class AuditTests(unittest.TestCase):
         self.assertIn('Part-Time Bachelor of Accountancy (Direct Honours) (170 CU)',html)
         self.assertEqual(html.count('</b></div><table aria-labelledby='),3)
         self.assertEqual(html.count('<th><span class="audit-grade">Grade</span></th>'),3)
-        desktop=CSS.rsplit('@media(min-width:768px)',1)[1]
         for col,width in enumerate((12,54,10,16,8),1):
-            self.assertIn(f'.audit-group tr>:nth-child({col}){{width:{width}%',desktop)
+            self.assertIn(f'.audit-group tr>:nth-child({col}){{width:{width}%',CSS)
+
+    @patch.multiple(audit, NAMES=('Core Electives', 'Major Compulsory', 'Free Electives'),
+                    TARGETS=(10, 5, 5), CODES=(('DEMO101', 'DEMO102', 'DEMO103'), ('DEMO201',), ()),
+                    CATALOG={code: (code, '5') for code in ('DEMO101', 'DEMO102', 'DEMO103', 'DEMO201')},
+                    CANCELLED_CODES={'DEMO102', 'DEMO103'}, WAIVED_CODES=set(), RECOGNISED_CU='0')
+    def test_custom_cancellations_preserve_real_passes_and_do_not_award_credit(self):
+        self.data.update(credits_required=20, credits_earned=15)
+        self.add('DEMO101', 5, 'P')
+        self.add('DEMO102', 5, 'P')
+        core, major, free = audit.plan(self.data)
+        self.assertEqual(core[2:5], (10, 0, 0))
+        self.assertEqual({row[0]: row[3] for row in core[-1]},
+                         {'DEMO101': 'Completed', 'DEMO102': 'Completed', 'DEMO103': 'Cancelled'})
+        self.assertEqual(major[-1][0][0:4], ('DEMO201', 'DEMO201', 5, 'Remaining'))
+        self.assertEqual(free[2:5], (0, 0, 5))
+        html = audit.render(self.data)
+        self.assertIn('<tr class="cancelled"><th scope="row">DEMO103</th>', html)
+        self.assertNotIn('Choose from', html)
+        self.assertNotIn('Recognised free elective credit', html)

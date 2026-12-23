@@ -30,8 +30,8 @@ def serve(db, port, bind='127.0.0.1', cert=None, key=None, password_file=None, t
         if not (cert and key and password_file) or not (address.is_private and not address.is_unspecified):
             raise ValueError('LAN access requires a private address, TLS, and authentication')
         password = password_file.read_text(encoding='ascii').strip()
-        if len(password) < 24 or not password.isascii() or not password.isalnum():
-            raise ValueError('Use a generated alphanumeric password with at least 24 characters')
+        if len(password) < 8 or not password.isascii() or not password.isalnum():
+            raise ValueError('Use at least 8 ASCII letters or digits for the LAN password')
         expected = b'Basic ' + base64.b64encode(f'acadnode:{password}'.encode('ascii'))
     allowed = {f'{bind}:{port}'}
     if address.is_loopback:

@@ -184,6 +184,8 @@ input,select{padding:.45rem}
 .audit-group tbody td:last-child{font-weight:700;white-space:nowrap}
 .audit-group .done .badge{background:#22c55e1c;color:#86efac}
 .audit-group .todo .badge{background:#f59e0b14}
+.audit-group .cancelled>:is(th,td){text-decoration:line-through;opacity:.55}
+.audit-group .cancelled .badge{background:#94a3b81c;color:#94a3b8}
 .audit-group .badge{white-space:nowrap}
 @media(max-width:767px){
  .mast .line{flex-direction:column;justify-content:center;text-align:center;gap:.15rem}

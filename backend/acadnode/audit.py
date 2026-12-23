@@ -52,11 +52,17 @@ TARGETS = (30, 110, 30)
 # Owner-only local curriculum settings may override these public defaults.
 profile = STATE / 'curriculum.json'
 custom = CONFIG == STATE / 'settings.json' and profile.is_file()
+WAIVED_CODES = set()
+CANCELLED_CODES = set()
+RECOGNISED_CU = setting('recognised_cu', '0')
 if custom:
     rules = json.loads(profile.read_text(encoding='utf-8'))
     TITLE, PROGRAM = rules['TITLE'], rules['PROGRAM']
     CATALOG, CODES = rules['CATALOG'], rules['CODES']
     NAMES, TARGETS = rules['NAMES'], rules['TARGETS']
+    WAIVED_CODES = {str(code).strip().upper() for code in rules.get('WAIVED_CODES', [])}
+    CANCELLED_CODES = {str(code).strip().upper() for code in rules.get('CANCELLED_CODES', [])}
+    RECOGNISED_CU = str(rules.get('RECOGNISED_CU', RECOGNISED_CU))
 else:
     TITLE = setting('programme', TITLE)
     if int(setting('credits_required', str(sum(TARGETS)))) != sum(TARGETS):
@@ -74,6 +80,13 @@ def plan(data):
             grade = (r.get('grade') or '').strip()
             if re.fullmatch(r'[ABCD][+−-]?|P',grade) and D(str(r['credits']))>0:
                 passed[r['code'].strip().upper()] = r
+    # Explicit recognition/exemption entries are curriculum configuration,
+    # not fabricated transcript rows. They are shown as completed so a
+    # compulsory requirement is never rendered as an elective choice.
+    for code in WAIVED_CODES:
+        if code in CATALOG and code not in passed and code not in CANCELLED_CODES:
+            passed[code] = dict(code=code, title=CATALOG[code][0],
+                                credits=CATALOG[code][1], grade='CR')
     for r in data.get('enrollments') or []:
         code = r['code'].strip().upper()
         if code not in passed and D(str(r['credits']))>0:
@@ -82,9 +95,15 @@ def plan(data):
     # module code. Only reconcile that gap, never assign a fictional pass.
     gap = D(str(data['credits_earned'])) - sum(D(str(r['credits'])) for r in passed.values())
     groups = []
-    for i,(name,required,options) in enumerate(zip(NAMES,TARGETS,CODES)):
-        fixed = i in (0,1)
-        codes = options or sorted(k for k in passed.keys() | active.keys() if k not in CATALOG or (i == 2 and re.fullmatch(r'GSP[0-9]+', k)))
+    for name,required,options in zip(NAMES,TARGETS,CODES):
+        label = name.lower()
+        fixed = 'compulsory' in label or label == 'suss core'
+        free = 'free elective' in label
+        codes = options
+        if free and not options:
+            assigned = {code for group in CODES for code in group}
+            codes = sorted(k for k in (passed.keys() | active.keys()) - assigned
+                           if k not in CATALOG or re.fullmatch(r'GSP[0-9]+', k))
         rows = []
         for code in codes:
             record = passed.get(code) or active.get(code)
@@ -94,12 +113,14 @@ def plan(data):
                 if code in CATALOG:
                     cu = min(cu,D(CATALOG[code][1]))
                 rows.append((code,record['title'],cu,'Completed' if done else 'In Progress',record['grade'] if done else ''))
+            elif code in CANCELLED_CODES and code in CATALOG:
+                rows.append((code, CATALOG[code][0], D(CATALOG[code][1]), 'Cancelled', ''))
             elif fixed:
                 title,cu = CATALOG[code]
                 rows.append((code,title,D(cu),'Remaining',''))
         earned = sum(r[2] for r in rows if r[3]=='Completed')
         current = sum(r[2] for r in rows if r[3]=='In Progress')
-        if i==2 and gap>0 and gap==D(str(setting('recognised_cu', '0'))) and earned+current+gap<=required:
+        if free and gap>0 and gap==D(RECOGNISED_CU) and earned+current+gap<=required:
             rows.append(('', 'Recognised free elective credit',gap,'Completed',''))
             earned += gap
         earned = min(earned, required)
@@ -107,9 +128,10 @@ def plan(data):
         left = required-earned-current
         missing = left-sum(r[2] for r in rows if r[3]=='Remaining')
         if missing>0:
-            available = [k for k in options if k not in passed and k not in active]
-            choices = ', '.join(f'{k} ({CATALOG[k][1]} CU)' for k in available)
-            title = 'Choose from: '+choices if choices and not fixed and sum(D(CATALOG[k][1]) for k in available) >= missing else ('Free elective credits' if i==2 else 'Additional major requirements' if fixed else 'Additional elective requirements')
+            title = ('Free elective credits' if free else
+                     'Additional major requirements' if 'major compulsory' in label else
+                     'Additional major elective requirements' if 'major elective' in label else
+                     'Additional SUSS Core requirements')
             rows.append(('',title,missing,'Remaining',''))
         groups.append((name,required,earned,current,left,rows))
     return groups
@@ -127,8 +149,8 @@ def render(data):
     for idx,(name,target,done,now,need,rows) in enumerate(groups):
         body=[]
         for code,title,cu,status,grade in rows:
-            kind={'Completed':'done','In Progress':'active','Remaining':'todo'}[status]
-            body.append(f'<tr class="{kind}"><th scope="row">{escape(code) or ("Credit" if status=="Completed" else "Choice")}</th>'
+            kind={'Completed':'done','In Progress':'active','Remaining':'todo','Cancelled':'cancelled'}[status]
+            body.append(f'<tr class="{kind}"><th scope="row">{escape(code) or ("Credit" if status=="Completed" else "Requirement")}</th>'
                         f'<td>{escape(title)}</td><td>{fmt(cu)}</td><td><span class="badge">{status}</span></td>'
                         f'<td><span class="audit-grade">{escape(grade) or "&mdash;"}</span></td></tr>')
         cards.append(f'<article class="card audit-group {"needed" if need else "covered"}">'
